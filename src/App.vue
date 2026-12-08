@@ -3,30 +3,28 @@
     <!-- Upload screen when no drawing is open -->
     <div v-if="!showViewer" class="upload-screen">
       <FileUpload
+        :landing-manager="landingDataSources"
         @file-select="handleFileSelect"
         @new-drawing="handleNewDrawing"
+        @url-select="handleUrlSelect"
       />
-      <!-- Stay on upload UI while CAD chunks load — avoids theme background flash -->
-      <div v-if="preparingViewer" class="preparing-overlay" aria-live="polite">
-        <div class="preparing-spinner" />
-        <p>Preparing viewer…</p>
-      </div>
     </div>
 
-    <!-- Mount only after the CAD module is ready -->
-    <div v-else-if="MlCadViewer" class="viewer-screen">
-      <component
-        :is="MlCadViewer"
+    <!-- CAD editor when a file is selected or a new drawing is created -->
+    <div v-else-if="viewerPrepared">
+      <MlCadViewer
         locale="default"
+        :url="store.selectedUrl ?? undefined"
         :local-file="store.selectedFile ?? undefined"
-        :mode="openOptions.mode"
-        :use-main-thread-draw="openOptions.useMainThreadDraw"
-        :draw-no-plot-layers="openOptions.drawNoPlotLayers"
-        :progressive-rendering="openOptions.progressiveRendering"
-        :open-view-mode="openOptions.openViewMode"
-        :circle-sides="openOptions.circleSides"
-        :paper-space-background="openOptions.paperSpaceBackground"
-        :disable-export="openOptions.disableExport"
+        :mode="selectedMode"
+        :use-main-thread-draw="useMainThreadDraw"
+        :draw-no-plot-layers="drawNoPlotLayers"
+        :progressive-rendering="progressiveRendering"
+        :open-view-mode="openViewMode"
+        :circle-sides="circleSides"
+        :paper-space-background="paperSpaceBackground"
+        :theme="viewerTheme"
+        :disable-export="disableExport"
         @create="onViewerCreate"
         :base-url="BASE_URL"
       />
@@ -36,187 +34,177 @@
 
 <script setup lang="ts">
 import {
-  computed,
-  getCurrentInstance,
-  nextTick,
-  onMounted,
-  ref,
-  shallowRef,
-  type Component
-} from 'vue'
-
-import type { AcApOpenOptionsPayload } from './openOptions'
-import FileUpload from './components/FileUpload.vue'
+  AcApSettingManager,
+  type AcApSettings
+} from '@mlightcad/cad-simple-viewer'
+import {
+  AcApDataSourceManager,
+  AcApOpenViewMode,
+  AcEdOpenMode,
+  acuiAttachDataSources
+} from '@mlightcad/cad-simple-viewer/file-open-panel'
 import {
   ACDB_DRAW_CIRCLE_SIDES_DRAFT,
   ACGI_PAPER_SPACE_BACKGROUND,
-  AcEdOpenMode
-} from './openOptions'
+  log
+} from '@mlightcad/data-model'
+import { computed, defineAsyncComponent, nextTick, ref } from 'vue'
+
+import FileUpload from './components/FileUpload.vue'
+import type { LandingOpenOptions } from './landing/openOptions'
+import { initializeLocale } from './locale'
+import { registerLibreDwgConverter } from './registerLibreDwg'
 import { store } from './store'
 
-const BASE_URL = 'https://cdn.jsdelivr.net/gh/mlightcad/cad-data@main/'
-
-const showViewer = computed(
-  () => store.selectedFile != null || store.isNewDrawing
+const MlCadViewer = defineAsyncComponent(() =>
+  import('@mlightcad/cad-editor').then(m => m.MlCadViewer)
 )
 
-const openOptions = ref<AcApOpenOptionsPayload>({
-  mode: AcEdOpenMode.Write,
-  useMainThreadDraw: true,
-  drawNoPlotLayers: false,
-  progressiveRendering: false,
-  openViewMode: undefined,
-  circleSides: ACDB_DRAW_CIRCLE_SIDES_DRAFT,
-  paperSpaceBackground: ACGI_PAPER_SPACE_BACKGROUND,
-  disableExport: false
+initializeLocale()
+
+/**
+ * Landing-page registry used before DocManager exists.
+ * Outlives the upload screen so the same cloud source instances can be
+ * attached to DocManager after the viewer mounts.
+ */
+const landingDataSources = new AcApDataSourceManager()
+
+let viewerRuntimeReady = false
+
+const viewerPrepared = ref(false)
+
+const settingsDefaults: Partial<AcApSettings> = {}
+
+// Configure before FileUpload reads preferences for the opening screen.
+AcApSettingManager.configure({
+  storageKey: 'mlightcad.settings.cad-editor-example',
+  defaults: settingsDefaults
 })
-const preparingViewer = ref(false)
 
-let i18nInstalled = false
-const MlCadViewer = shallowRef<Component>()
-
-// Capture at setup time: `getCurrentInstance()` is null inside async callbacks.
-const app = getCurrentInstance()!.appContext.app
-
-const loadCadViewer = async () => {
-  if (MlCadViewer.value) return
-  const [
-    { LIBREDWG_PARSER_WORKER_FILE, AcApSettingManager },
-    { registerLibreDwgConverter },
-    { initializeLocale },
-    { MlCadViewer: Viewer, i18n }
-  ] = await Promise.all([
-    import('@mlightcad/cad-simple-viewer'),
-    import('./registerLibreDwg'),
-    import('./locale'),
-    import('@mlightcad/cad-viewer')
-  ])
-
-  // Isolate this example's persisted prefs from other cad-* demos that share
-  // the same origin (they all default to the `settings` localStorage key).
-  AcApSettingManager.configure({
-    storageKey: 'mlightcad.settings.cad-viewer-example'
-  })
-  // Merge host command descriptions before the viewer mounts.
-  initializeLocale()
-  // Opt into GPL DWG support before the viewer opens any drawing (1.6.0+).
+const ensureViewerRuntime = async () => {
+  if (viewerRuntimeReady) {
+    viewerPrepared.value = true
+    return
+  }
+  const { LIBREDWG_PARSER_WORKER_FILE } =
+    await import('@mlightcad/cad-simple-viewer')
   registerLibreDwgConverter(`./assets/${LIBREDWG_PARSER_WORKER_FILE}`)
-  if (!i18nInstalled) {
-    // The viewer's components call `useI18n()`; install its instance once.
-    app.use(i18n)
-    i18nInstalled = true
-  }
-  MlCadViewer.value = Viewer as Component
+  viewerRuntimeReady = true
+  viewerPrepared.value = true
 }
-
-/** Warm CAD chunks after first paint so opening a file is faster. */
-const prefetchCadStack = () => {
-  void Promise.all([
-    loadCadViewer(),
-    import('@mlightcad/cad-simple-viewer'),
-    import('./commands')
-  ])
-}
-
-onMounted(() => {
-  const startPrefetch = () => {
-    if (showViewer.value || preparingViewer.value) return
-    prefetchCadStack()
-  }
-
-  if (typeof window.requestIdleCallback === 'function') {
-    window.requestIdleCallback(startPrefetch, { timeout: 3000 })
-  } else {
-    window.setTimeout(startPrefetch, 500)
-  }
-})
 
 const initialize = async () => {
-  const { AcApDocManager, AcEdCommandStack } = await import(
-    '@mlightcad/cad-simple-viewer'
-  )
+  const { AcApDocManager, AcEdCommandStack } =
+    await import('@mlightcad/cad-simple-viewer')
   const { AcApQuitCmd } = await import('./commands')
-
   if (import.meta.env.DEV) {
     ;(
       window as Window & { AcApDocManager?: typeof AcApDocManager }
     ).AcApDocManager = AcApDocManager
   }
+  // `@create` runs on every mount. Quit→reopen can hit the same DocManager
+  // before async destroy clears it; addCommand throws on duplicates.
   const register = AcApDocManager.instance.commandManager
-  register.addCommand(
-    AcEdCommandStack.SYSTEMT_COMMAND_GROUP_NAME,
-    'quit',
-    'quit',
-    new AcApQuitCmd()
-  )
-  register.addCommand(
-    AcEdCommandStack.SYSTEMT_COMMAND_GROUP_NAME,
-    'exit',
-    'exit',
-    new AcApQuitCmd()
-  )
+  const group = AcEdCommandStack.SYSTEMT_COMMAND_GROUP_NAME
+  if (!register.lookupGlobalCmd('quit')) {
+    register.addCommand(group, 'quit', 'quit', new AcApQuitCmd())
+  }
+  if (!register.lookupGlobalCmd('exit')) {
+    register.addCommand(group, 'exit', 'exit', new AcApQuitCmd())
+  }
 }
 
+const BASE_URL = 'https://cdn.jsdelivr.net/gh/mlightcad/cad-data@main/'
+
+const showViewer = computed(
+  () =>
+    store.selectedFile != null ||
+    store.selectedUrl != null ||
+    store.isNewDrawing
+)
+
+const selectedMode = ref<AcEdOpenMode>(AcEdOpenMode.Write)
+const useMainThreadDraw = ref(true)
+const drawNoPlotLayers = ref(false)
+const progressiveRendering = ref(false)
+const openViewMode = ref<AcApOpenViewMode | undefined>(undefined)
+const circleSides = ref(ACDB_DRAW_CIRCLE_SIDES_DRAFT)
+const paperSpaceBackground = ref(ACGI_PAPER_SPACE_BACKGROUND)
+const disableExport = ref(false)
+const viewerTheme = ref<LandingOpenOptions['theme']>('dark')
+
 const createNewDrawing = async () => {
-  const { AcApDocManager, layoutBackgroundColorFromRgb } = await import(
-    '@mlightcad/cad-simple-viewer'
-  )
+  const { AcApDocManager, layoutBackgroundColorFromRgb } =
+    await import('@mlightcad/cad-simple-viewer')
   const success = await AcApDocManager.instance.newDocument({
-    mode: openOptions.value.mode,
-    drawNoPlotLayers: openOptions.value.drawNoPlotLayers,
-    progressiveRendering: openOptions.value.progressiveRendering,
-    circleSides: openOptions.value.circleSides,
+    mode: selectedMode.value,
+    drawNoPlotLayers: drawNoPlotLayers.value,
+    progressiveRendering: progressiveRendering.value,
+    circleSides: circleSides.value,
     sysVars: {
-      paperbkcolor: layoutBackgroundColorFromRgb(
-        openOptions.value.paperSpaceBackground
-      )
+      paperbkcolor: layoutBackgroundColorFromRgb(paperSpaceBackground.value)
     },
-    ...(openOptions.value.openViewMode != null
-      ? { openViewMode: openOptions.value.openViewMode }
-      : {})
+    ...(openViewMode.value != null ? { openViewMode: openViewMode.value } : {})
   })
   if (!success) {
-    console.error('Failed to create new drawing')
+    log.error('Failed to create new drawing')
   }
 }
 
 const onViewerCreate = async () => {
   await initialize()
+  const { AcApDocManager } = await import('@mlightcad/cad-simple-viewer')
+  acuiAttachDataSources(
+    landingDataSources,
+    AcApDocManager.instance.dataSourceManager
+  )
   if (store.isNewDrawing) {
     await nextTick()
     await createNewDrawing()
   }
 }
 
-/** Ensure CAD module is ready before leaving the upload screen. */
-const prepareThenOpen = async (
-  options: AcApOpenOptionsPayload,
-  open: () => void
-) => {
-  if (preparingViewer.value) return
-  preparingViewer.value = true
-  try {
-    await loadCadViewer()
-    openOptions.value = options
-    open()
-  } catch (error) {
-    console.error('Failed to load CAD viewer', error)
-  } finally {
-    preparingViewer.value = false
-  }
+const applyOpenOptions = (options: LandingOpenOptions) => {
+  selectedMode.value = options.mode
+  useMainThreadDraw.value = options.useMainThreadDraw
+  drawNoPlotLayers.value = options.drawNoPlotLayers
+  progressiveRendering.value = options.progressiveRendering
+  openViewMode.value = options.openViewMode
+  circleSides.value = options.circleSides
+  paperSpaceBackground.value = options.paperSpaceBackground
+  disableExport.value = options.disableExport
+  viewerTheme.value = options.theme
 }
 
-const handleFileSelect = (file: File, options: AcApOpenOptionsPayload) => {
-  void prepareThenOpen(options, () => {
+const openViewer = async (apply: () => void) => {
+  await ensureViewerRuntime()
+  apply()
+}
+
+const handleFileSelect = (file: File, options: LandingOpenOptions) => {
+  void openViewer(() => {
     store.isNewDrawing = false
+    store.selectedUrl = null
     store.selectedFile = file
+    applyOpenOptions(options)
   })
 }
 
-const handleNewDrawing = (options: AcApOpenOptionsPayload) => {
-  void prepareThenOpen(options, () => {
+const handleUrlSelect = (url: string, options: LandingOpenOptions) => {
+  void openViewer(() => {
+    store.isNewDrawing = false
     store.selectedFile = null
+    store.selectedUrl = url
+    applyOpenOptions(options)
+  })
+}
+
+const handleNewDrawing = (options: LandingOpenOptions) => {
+  void openViewer(() => {
+    store.selectedFile = null
+    store.selectedUrl = null
     store.isNewDrawing = true
+    applyOpenOptions(options)
   })
 }
 </script>
@@ -227,57 +215,24 @@ const handleNewDrawing = (options: AcApOpenOptionsPayload) => {
   inset: 0;
   width: 100%;
   height: 100%;
+  margin: 0;
+  padding: 0;
+  background: #070c16;
 }
 
 .upload-screen {
+  position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  display: flex;
-  justify-content: center;
-  align-items: safe center;
+  display: block;
+  overflow-x: hidden;
   overflow-y: auto;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
   margin: 0;
-  padding: 16px;
+  padding: 0;
   box-sizing: border-box;
-  position: absolute;
+  background: #070c16;
   z-index: 1000;
   pointer-events: auto;
-}
-
-.preparing-overlay {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  background: rgba(15, 23, 42, 0.28);
-  color: #fff;
-  font-family: system-ui, sans-serif;
-  font-size: 14px;
-  z-index: 2;
-}
-
-.preparing-spinner {
-  width: 36px;
-  height: 36px;
-  border: 3px solid rgba(255, 255, 255, 0.35);
-  border-top-color: #fff;
-  border-radius: 50%;
-  animation: preparing-spin 0.8s linear infinite;
-}
-
-@keyframes preparing-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.viewer-screen {
-  width: 100%;
-  height: 100%;
 }
 </style>

@@ -3,4 +3,31 @@ packages:
 allowBuilds:
   '@parcel/watcher': true
   esbuild: true
+  protobufjs: true
   vue-demi: true
+minimumReleaseAgeExclude:
+  - '@mlightcad/cad-agent-core@1.8.4'
+  - '@mlightcad/cad-agent-plugin@1.8.4'
+  - '@mlightcad/cad-editor@1.8.4'
+  - '@mlightcad/cad-google-drive-plugin@1.8.4'
+  - '@mlightcad/cad-html-core@1.8.4'
+  - '@mlightcad/cad-html-plugin@1.8.4'
+  - '@mlightcad/cad-llm-plugin@1.8.4'
+  - '@mlightcad/cad-onedrive-plugin@1.8.4'
+  - '@mlightcad/cad-paddleocr-plugin@1.8.4'
+  - '@mlightcad/cad-pdf-core@1.8.4'
+  - '@mlightcad/cad-pdf-plugin@1.8.4'
+  - '@mlightcad/cad-script-core@1.8.4'
+  - '@mlightcad/cad-script-plugin@1.8.4'
+  - '@mlightcad/cad-simple-viewer@1.8.4'
+  - '@mlightcad/cad-svg-converter@1.8.4'
+  - '@mlightcad/cad-svg-plugin@1.8.4'
+  - '@mlightcad/common@1.16.17'
+  - '@mlightcad/data-model@1.16.17'
+  - '@mlightcad/emf-converter@1.16.17'
+  - '@mlightcad/geometry-engine@3.16.17'
+  - '@mlightcad/graphic-interface@3.16.17'
+  - '@mlightcad/libredwg-converter@3.16.17'
+  - '@mlightcad/mtext-renderer@0.13.15'
+  - '@mlightcad/pdf-renderer@1.8.4'
+  - '@mlightcad/three-renderer@1.8.4'
