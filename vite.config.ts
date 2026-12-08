@@ -11,6 +11,7 @@ import {
   examplePeerPackageAliases,
   exampleRollupOutput
 } from './vite/rollupOutput'
+import { resolveOnnxRuntimeDist } from './vite/resolveOnnxRuntimeDist'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
@@ -33,18 +34,21 @@ const LIBREDWG_WASM_SRC = `${LIBREDWG_DIST}/${LIBREDWG_PARSER_WASM_FILE}`
 const VIEWER_RUNTIME_SRC = `./node_modules/@mlightcad/cad-html-plugin/dist/${VIEWER_RUNTIME_FILE}`
 
 /**
- * Packages that the viewer loads lazily through dynamic `import()`.
+ * Packages that the editor loads lazily through dynamic `import()`.
  *
  * They are listed in `optimizeDeps.exclude` so dev mode serves them as-is
  * instead of pre-bundling every vendor chunk up front.
  */
-const LAZY_VIEWER_PACKAGES = [
+const LAZY_EDITOR_PACKAGES = [
   '@mlightcad/cad-agent-plugin',
   '@mlightcad/cad-html-plugin',
+  '@mlightcad/cad-llm-plugin',
+  '@mlightcad/cad-paddleocr-plugin',
   '@mlightcad/cad-pdf-plugin',
+  '@mlightcad/cad-script-plugin',
   '@mlightcad/cad-simple-viewer',
   '@mlightcad/cad-svg-plugin',
-  '@mlightcad/cad-viewer',
+  '@mlightcad/cad-editor',
   '@mlightcad/pdf-renderer',
   '@mlightcad/three-renderer'
 ]
@@ -53,11 +57,20 @@ export default defineConfig(({ command, mode }) => {
   const hasViewerRuntime = existsSync(resolve(__dirname, VIEWER_RUNTIME_SRC))
   if (!hasViewerRuntime) {
     console.warn(
-      `[cad-viewer-example] ${VIEWER_RUNTIME_FILE} not found — HTML export will be unavailable. ` +
+      `[cad-editor-example] ${VIEWER_RUNTIME_FILE} not found — HTML export will be unavailable. ` +
         'Opening DXF/DWG does not require this file.'
     )
   }
   const hasLibreDwgWasm = existsSync(resolve(__dirname, LIBREDWG_WASM_SRC))
+  const ortDist = resolveOnnxRuntimeDist(__dirname)
+  if (!ortDist) {
+    console.warn(
+      '[cad-editor-example] onnxruntime-web not found — PaddleOCR wasm will be unavailable. ' +
+        'Install @mlightcad/cad-paddleocr-plugin to enable local OCR.'
+    )
+  } else {
+    console.info(`[cad-editor-example] copying ONNX Runtime wasm from ${ortDist}`)
+  }
 
   const plugins = [
     vue(),
@@ -91,6 +104,15 @@ export default defineConfig(({ command, mode }) => {
                 rename: { stripBase: true }
               }
             ]
+          : []),
+        ...(ortDist
+          ? [
+              {
+                src: `${ortDist}/ort-wasm*`,
+                dest: 'vendor/onnxruntime',
+                rename: { stripBase: true }
+              }
+            ]
           : [])
       ]
     })
@@ -104,7 +126,7 @@ export default defineConfig(({ command, mode }) => {
     base: './',
     resolve: {
       // Resolve `three` / renderer entries from this package so nested imports
-      // inside the viewer's prebuilt dist still resolve under pnpm.
+      // inside the editor's prebuilt dist still resolve under pnpm.
       alias: examplePeerPackageAliases(__dirname)
     },
     optimizeDeps: {
@@ -117,10 +139,11 @@ export default defineConfig(({ command, mode }) => {
               '@mlightcad/pdf-renderer > @pdf-lib/fontkit',
               '@mlightcad/pdf-renderer > pdf-lib > @pdf-lib/standard-fonts',
               '@mlightcad/pdf-renderer > pdf-lib > @pdf-lib/upng',
-              '@mlightcad/pdf-renderer > pako'
+              '@mlightcad/pdf-renderer > pako',
+              '@mlightcad/cad-pdf-plugin > pdfjs-dist'
             ]
           : [],
-      exclude: command === 'serve' ? LAZY_VIEWER_PACKAGES : []
+      exclude: command === 'serve' ? LAZY_EDITOR_PACKAGES : []
     },
     build: {
       outDir: 'dist',

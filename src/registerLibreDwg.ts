@@ -1,7 +1,7 @@
 /**
  * Opt into GPL LibreDWG DWG parsing for this example app.
- * `@mlightcad/cad-simple-viewer` / `@mlightcad/cad-viewer` do not register a
- * DWG converter by default (1.6.0+).
+ * `@mlightcad/cad-simple-viewer` / `@mlightcad/cad-editor` do not register a
+ * DWG converter by default.
  */
 import {
   AcDbDatabaseConverterManager,

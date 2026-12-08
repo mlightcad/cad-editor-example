@@ -10,7 +10,7 @@ function resolvePackageEntry(
 ): string | undefined {
   try {
     // `require.resolve` follows the Node "require"/"main" condition, which for
-    // the renderer packages is often `*.umd.cjs`. This app imports with ESM
+    // our libraries is often `*.umd.cjs`. Vite example apps import with ESM
     // named exports, so prefer the sibling ESM build when present.
     const resolved = req.resolve(name)
     if (resolved.endsWith('.umd.cjs')) {
@@ -19,7 +19,7 @@ function resolvePackageEntry(
         return esm
       }
     }
-    // three's require export is build/three.cjs. That file calls
+    // three 0.186's require export is build/three.cjs. That file calls
     // process.emitWarning when loaded, which throws in the browser.
     if (resolved.endsWith('.cjs')) {
       const esm = resolved.slice(0, -'.cjs'.length) + '.module.js'
@@ -34,8 +34,8 @@ function resolvePackageEntry(
 }
 
 /**
- * Resolves renderer peer packages from this app so nested imports inside the
- * viewer's prebuilt `dist` still bundle under pnpm's isolated layout.
+ * Resolves peer packages from the example app so nested imports inside
+ * `cad-pdf-plugin/dist` (pnpm isolation) still bundle.
  *
  * Resolve the package entry (`require.resolve(name)`), not `name/package.json`:
  * many `@mlightcad/*` packages omit `package.json` from `exports`.
@@ -68,58 +68,24 @@ export function examplePeerPackageAliases(fromPackageDir: string): Alias[] {
   return aliases
 }
 
-/**
- * Framework runtime shared by the upload screen and the viewer.
- *
- * These packages **must** get their own chunk. `manualChunks` otherwise folds
- * `vue` into whichever viewer package happens to import it first (the agent
- * plugin), and because the upload screen statically imports Vue through
- * element-plus, the app entry ends up statically importing that viewer chunk.
- * That drags the whole ~2 MB viewer stack into the initial payload and defeats
- * the lazy `import()` of `@mlightcad/cad-viewer`.
- */
-const VENDOR_PACKAGE_PATTERNS = [
-  /\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?vue\//,
-  /\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?@vue\//,
-  /\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?lodash-es\//,
-  /\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?lodash-unified\//
-] as const
-
-/**
- * Virtual helper modules that both the upload screen and the viewer import
- * (`\0vite/preload-helper.js`, `\0commonjsHelpers.js`).
- *
- * They are pulled in statically by modules that also use a dynamic `import()`,
- * so wherever Rollup parks them, the importing chunk follows. Rollup merged
- * them into `cad-simple-viewer` / `data-model`, which made the entry (and the
- * vendor chunk) depend on the whole viewer. Pinning them to their own ~20 kB
- * chunk keeps those edges cheap.
- */
-function isSharedVirtualModule(id: string): boolean {
-  return id.startsWith('\0') || id.startsWith('\u0000')
-}
-
-function matchVendorPackage(id: string): boolean {
-  const normalized = id.replace(/\\/g, '/')
-  return VENDOR_PACKAGE_PATTERNS.some(pattern => pattern.test(normalized))
-}
-
-/** Export plugins that ship a separate lazy `/register` entry. */
-const PLUGIN_PACKAGE_IDS = [
+/** Export plugins with a separate lazy `/register` entry. */
+export const PLUGIN_PACKAGE_IDS = [
   'cad-pdf-plugin',
   'cad-html-plugin',
   'cad-svg-plugin',
-  'cad-simple-ui-plugin',
+  'cad-llm-plugin',
+  'cad-paddleocr-plugin',
   'cad-agent-plugin',
   'cad-script-plugin',
   'cad-onedrive-plugin',
   'cad-google-drive-plugin'
 ] as const
 
-/** Core viewer libraries. */
-const VIEWER_PACKAGE_IDS = [
+/** Core viewer libraries shipped from this monorepo. */
+export const VIEWER_PACKAGE_IDS = [
   'cad-simple-viewer',
   'cad-diff-viewer',
+  'cad-editor',
   'three-renderer',
   'cad-html-core',
   'cad-agent-core',
@@ -130,7 +96,7 @@ const VIEWER_PACKAGE_IDS = [
  * data-model and its tightly coupled packages — keep together to avoid
  * cross-chunk "extends undefined" for class hierarchies.
  */
-const DATA_MODEL_PACKAGE_IDS = [
+export const DATA_MODEL_PACKAGE_IDS = [
   'data-model',
   'geometry-engine',
   'graphic-interface',
@@ -141,7 +107,7 @@ const DATA_MODEL_PACKAGE_IDS = [
  * Packages that stay with the three-renderer chunk (text/rendering stack).
  * three and data-model are split out separately for clearer caching.
  */
-const THREE_RENDERER_STACK_IDS = [
+export const THREE_RENDERER_STACK_IDS = [
   'three-renderer',
   'mtext-renderer',
   'mtext-parser',
@@ -185,23 +151,66 @@ function matchThreePackage(id: string): boolean {
 }
 
 /**
- * Groups viewer packages into predictable Rollup chunks so `main-*.js` stays
- * small and each package can be cached independently.
+ * Framework runtime shared by the upload screen and the editor.
+ *
+ * These packages **must** get their own chunk. `manualChunks` otherwise folds
+ * `vue` into whichever editor package happens to import it first (often the
+ * agent plugin), and because the upload screen statically imports Vue through
+ * element-plus, the app entry ends up statically importing that editor chunk.
+ */
+const VENDOR_PACKAGE_PATTERNS = [
+  /\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?vue\//,
+  /\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?@vue\//,
+  /\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?lodash-es\//,
+  /\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?lodash-unified\//
+] as const
+
+/**
+ * Tiny Vite helpers that both the landing entry and lazy editor chunks import.
+ * Pin only these — dumping every `\0` virtual module into one chunk can create
+ * a multi‑MB `vite-runtime` that the landing page then loads eagerly.
+ */
+function isSharedVirtualModule(id: string): boolean {
+  const normalized = id.replace(/\\/g, '/')
+  return (
+    normalized.includes('vite/preload') ||
+    normalized.includes('modulepreload-polyfill') ||
+    normalized.includes('commonjsHelpers')
+  )
+}
+
+function matchVendorPackage(id: string): boolean {
+  const normalized = id.replace(/\\/g, '/')
+  return VENDOR_PACKAGE_PATTERNS.some(pattern => pattern.test(normalized))
+}
+
+/**
+ * Groups monorepo packages into predictable Rollup chunks for example app builds.
  */
 export const exampleManualChunks: ManualChunksOption = (id: string) => {
-  // Keep the framework runtime out of the viewer chunks. The entry needs Vue
-  // (via element-plus) no matter what, so folding it into a viewer chunk would
-  // pull that entire chunk in eagerly.
+  const normalized = id.replace(/\\/g, '/')
+
   if (isSharedVirtualModule(id)) {
-    return 'vite-helpers'
+    return 'vite-runtime'
   }
   if (matchVendorPackage(id)) {
     return 'vendor'
   }
 
+  // Keep Element Plus out of the cad-editor chunk so landing pages that use
+  // el-* without MlCadViewer do not download the full editor bundle.
+  if (
+    normalized.includes('/element-plus/') ||
+    normalized.includes('/@element-plus/') ||
+    normalized.includes('/element-plus@') ||
+    normalized.includes('/@element-plus@')
+  ) {
+    return 'element-plus'
+  }
+
   if (
     matchMonorepoPackage(id, 'pdf-renderer') ||
-    /(?:^|\/)pdf-lib(?:\/|$)/.test(id.replace(/\\/g, '/'))
+    /(?:^|\/)pdf-lib(?:\/|$)/.test(normalized)
   ) {
     return 'cad-pdf-plugin'
   }
@@ -215,8 +224,8 @@ export const exampleManualChunks: ManualChunksOption = (id: string) => {
     if (!matchMonorepoPackage(id, pluginId)) {
       continue
     }
-    // Register stubs are tiny; keep them in the app entry to avoid circular
-    // chunks with cad-simple-viewer (register imports plugin manager types).
+    // Register stubs are tiny; keep them in the app entry to avoid circular chunks
+    // with cad-simple-viewer (register imports plugin manager types from it).
     if (isPluginRegisterModule(id, pluginId)) {
       return undefined
     }
@@ -243,16 +252,102 @@ export const exampleManualChunks: ManualChunksOption = (id: string) => {
     if (packageId === 'three-renderer') {
       continue
     }
+    if (packageId === 'cad-simple-viewer') {
+      if (!matchMonorepoPackage(id, packageId)) {
+        continue
+      }
+      // Keep the `/file-open-panel` subgraph in its own chunk so demo landing
+      // pages can load it without pulling DocManager / three-renderer.
+      if (isCadSimpleViewerFileOpenPanelModule(id)) {
+        return 'cad-simple-viewer-file-open-panel'
+      }
+      return packageId
+    }
+    if (packageId === 'cad-editor') {
+      if (!matchMonorepoPackage(id, packageId)) {
+        continue
+      }
+      // vue-i18n messages used on the landing page before MlCadViewer mounts.
+      if (/\/cad-editor\/src\/locale\//.test(id.replace(/\\/g, '/'))) {
+        return 'cad-editor-locale'
+      }
+      return packageId
+    }
     if (matchMonorepoPackage(id, packageId)) {
       return packageId
     }
   }
 }
 
-/** Rollup output options shared by the `cad-*-example` apps. */
+/**
+ * Modules that belong to `@mlightcad/cad-simple-viewer/file-open-panel`.
+ * Matched before the fat `cad-simple-viewer` chunk so shared helpers (i18n,
+ * theme, data-source registry) stay on the light side of the split.
+ */
+function isCadSimpleViewerFileOpenPanelModule(id: string): boolean {
+  const normalized = id.replace(/\\/g, '/')
+  if (!normalized.includes('/cad-simple-viewer/')) {
+    return false
+  }
+  return (
+    /\/file-open-panel\.ts$/.test(normalized) ||
+    /\/ui\/AcUiFileOpen(?:Panel|Landing|Session)\.ts$/.test(normalized) ||
+    /\/app\/dataSource\/(?:AcApDataSource(?:Ids|Manager)?|acapBuildDataSourceMenu|acapInvokeDataSourceMenuAction|acapOpenCenteredPopup)\.ts$/.test(
+      normalized
+    ) ||
+    /\/app\/AcApOpenDatabaseOptions\.ts$/.test(normalized) ||
+    /\/i18n\/AcApI18n\.ts$/.test(normalized) ||
+    // All locale `main.ts` catalogs — must stay together. Omitting any locale
+    // (historically ja/ko) puts it in the fat viewer chunk while
+    // file-open-panel still imports it, creating a circular chunk edge and a
+    // runtime TDZ ("Cannot access … before initialization").
+    /\/i18n\/[^/]+\/main\.ts$/.test(normalized) ||
+    /\/editor\/global\/AcEdUiTheme\.ts$/.test(normalized) ||
+    /\/editor\/global\/AcEdUiLayout\.ts$/.test(normalized) ||
+    /\/editor\/view\/AcEdOpenMode\.ts$/.test(normalized)
+  )
+}
+
+/** Rollup output options shared by cad-*-example apps. */
 export const exampleRollupOutput: OutputOptions = {
   manualChunks: exampleManualChunks,
   chunkFileNames: 'assets/[name]-[hash].js',
   entryFileNames: 'assets/[name]-[hash].js',
   assetFileNames: 'assets/[name]-[hash][extname]'
+}
+
+export function createLibEntryFileName(
+  packageId: string,
+  format: string,
+  entryName = 'index'
+): string {
+  const base =
+    entryName === 'index' || entryName === packageId
+      ? packageId
+      : `${packageId}-${entryName}`
+  return format === 'es' ? `${base}.js` : `${base}.umd.cjs`
+}
+
+export function createLibChunkFileName(packageId: string): string {
+  return `${packageId}-[name]-[hash].js`
+}
+
+/**
+ * Merges all code for a library entry into a single `{packageId}` chunk
+ * (optional `{packageId}-register` when a register entry exists).
+ */
+export function createLibManualChunks(packageId: string): ManualChunksOption {
+  return (id: string) => {
+    if (/[\\/]register\.ts$/.test(id)) {
+      return `${packageId}-register`
+    }
+    return packageId
+  }
+}
+
+export function createLibRollupOutput(packageId: string): OutputOptions {
+  return {
+    manualChunks: createLibManualChunks(packageId),
+    chunkFileNames: createLibChunkFileName(packageId)
+  }
 }
