@@ -44,7 +44,10 @@ export default {
       recentLocal: 'على هذا الجهاز',
       recentRemove: 'إزالة من القائمة',
       recentMore: 'مزيد من الإجراءات',
+      recentBrowserHint:
+        'لا يستطيع هذا المتصفح استعادة الملفات المحلية من «الملفات الأخيرة» بعد إعادة التحميل. استخدم Chrome أو Edge (واجهة File System Access)، أو اختر الملف مرة أخرى عند المطالبة.',
       groupDisplay: 'العرض',
+      groupLayoutElements: 'عناصر التخطيط',
       groupPerformance: 'الأداء',
       groupInterface: 'الواجهة',
       groupMouse: 'الماوس',
@@ -135,11 +138,9 @@ export default {
       curveHigh: 'جودة',
       curveHighHint: 'منحنيات أنعم وذاكرة أكبر',
 
-      paperSpaceBackground: 'خلفية الورق',
-      paperSpaceWhite: 'أبيض',
-      paperSpaceWhiteHint: 'سطح المكتب CAD / معاينة الطباعة',
-      paperSpaceBlack: 'أسود',
-      paperSpaceBlackHint: 'تفضيل عارض الويب',
+      displayPaperBackground: 'عرض خلفية الورق',
+      paperAreaBackground: 'خلفية الورق',
+      paperExteriorBackground: 'خارج الورق',
 
       export: 'تصدير',
       exportEnable: 'تمكين',

@@ -44,7 +44,10 @@ export default {
       recentLocal: 'Na tomto zařízení',
       recentRemove: 'Odebrat ze seznamu',
       recentMore: 'Další akce',
+      recentBrowserHint:
+        'Tento prohlížeč po opětovném načtení nedokáže automaticky obnovit místní soubory z Nedávno otevřených. Použijte Chrome nebo Edge (File System Access API), nebo při výzvě soubor znovu vyberte.',
       groupDisplay: 'Zobrazení',
+      groupLayoutElements: 'Prvky rozvržení',
       groupPerformance: 'Výkon',
       groupInterface: 'Rozhraní',
       groupMouse: 'Myš',
@@ -135,11 +138,9 @@ export default {
       curveHigh: 'Kvalita',
       curveHighHint: 'Hladší křivky, více paměti',
 
-      paperSpaceBackground: 'Pozadí papíru',
-      paperSpaceWhite: 'Bílé',
-      paperSpaceWhiteHint: 'Desktop CAD / náhled tisku',
-      paperSpaceBlack: 'Černé',
-      paperSpaceBlackHint: 'Preferované pro webový prohlížeč',
+      displayPaperBackground: 'Zobrazit pozadí papíru',
+      paperAreaBackground: 'Pozadí papíru',
+      paperExteriorBackground: 'Vnější oblast papíru',
 
       export: 'Export',
       exportEnable: 'Povolit',

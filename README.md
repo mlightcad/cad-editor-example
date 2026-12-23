@@ -9,9 +9,9 @@ This is an example application that demonstrates how to use the `@mlightcad/cad-
 - 🎨 **Full UI Interface**: Complete CAD editor with toolbars, ribbons, menus, and status bar
 - 🌐 **Internationalization**: Multi-language support (English, Chinese, Turkish, Czech, Arabic, Japanese, Korean)
 - 🎯 **Advanced Controls**: Layer management, point styles, settings, and more
-- 📁 **File Support**: DXF and DWG file loading with drag & drop, recent files, and URL open
+- 📁 **File Support**: DXF and DWG file loading with drag & drop, recent files, URL open, and optional OneDrive / Google Drive
 - ⚙️ **Open options**: Access mode, initial view, curve quality, text rendering, progressive
-  rendering, non-plottable layers, paper background, theme, and export toggle
+  rendering, non-plottable layers, AutoCAD-style paper background, theme, and export toggle
 
 ## Development
 
@@ -206,15 +206,18 @@ lose when tuning `manualChunks`:
 
 `pnpm analyze` writes `stats.html` for checking this.
 
+### OneDrive / Google Drive (optional)
+
+Copy [`.env.example`](./.env.example) to `.env.local` and set `VITE_MSAL_*` /
+`VITE_GOOGLE_*`. On the landing page, use **Sign in to OneDrive** or **Sign in to
+Google Drive**, then open a file from that source.
+
 ### Version alignment
 
-`@mlightcad/cad-editor` **1.8.4** declares `@mlightcad/data-model` 1.16.17 as an exact
-peer, and `@mlightcad/libredwg-converter` **3.16.17** peers on the same 1.16.17. Both are
-pinned exactly in `package.json` so the whole editor stack (including the `@mlightcad/common`
-/ `geometry-engine` / `graphic-interface` trio that `data-model` depends on) resolves to a
-single copy. When bumping the editor, bump `libredwg-converter` to the matching 3.16.x
-release; `pnpm install` otherwise installs two `data-model` copies and the DWG converter
-silently stops being registered against the open database.
+Pin `@mlightcad/data-model` and `@mlightcad/libredwg-converter` together (currently
+**1.17.0** / **3.17.0**) so the DWG converter registers against the same database
+copy as the editor. When bumping `@mlightcad/cad-editor`, bump those peers to the
+matching release.
 
 ## License
 

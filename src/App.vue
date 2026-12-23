@@ -34,6 +34,8 @@
 
 <script setup lang="ts">
 import {
+  AcApMouseBindingError,
+  acapResolveMouseBindings,
   AcApSettingManager,
   type AcApSettings
 } from '@mlightcad/cad-simple-viewer'
@@ -51,8 +53,13 @@ import {
 import { computed, defineAsyncComponent, nextTick, ref } from 'vue'
 
 import FileUpload from './components/FileUpload.vue'
+import {
+  getGoogleDriveEnvConfig,
+  registerGoogleDriveFromEnv
+} from './googleDriveEnv'
 import type { LandingOpenOptions } from './landing/openOptions'
 import { initializeLocale } from './locale'
+import { getOneDriveEnvConfig, registerOneDriveFromEnv } from './onedriveEnv'
 import { registerLibreDwgConverter } from './registerLibreDwg'
 import { store } from './store'
 
@@ -62,6 +69,9 @@ const MlCadViewer = defineAsyncComponent(() =>
 
 initializeLocale()
 
+const oneDriveEnv = getOneDriveEnvConfig()
+const googleDriveEnv = getGoogleDriveEnvConfig()
+
 /**
  * Landing-page registry used before DocManager exists.
  * Outlives the upload screen so the same cloud source instances can be
@@ -69,11 +79,85 @@ initializeLocale()
  */
 const landingDataSources = new AcApDataSourceManager()
 
+const setupLandingCloudSources = async () => {
+  if (oneDriveEnv) {
+    try {
+      const { AcApOneDriveDataSource } =
+        await import('@mlightcad/cad-onedrive-plugin')
+      if (!landingDataSources.get('onedrive')) {
+        const source = new AcApOneDriveDataSource(
+          oneDriveEnv,
+          landingDataSources
+        )
+        landingDataSources.register(source)
+        await source.restoreSession()
+      }
+    } catch (error) {
+      log.warn('Landing OneDrive data source unavailable:', error)
+    }
+  }
+
+  if (googleDriveEnv) {
+    try {
+      const { AcApGoogleDriveDataSource } =
+        await import('@mlightcad/cad-google-drive-plugin')
+      if (!landingDataSources.get('googledrive')) {
+        const source = new AcApGoogleDriveDataSource(
+          googleDriveEnv,
+          landingDataSources
+        )
+        landingDataSources.register(source)
+        await source.restoreSession()
+      }
+    } catch (error) {
+      log.warn('Landing Google Drive data source unavailable:', error)
+    }
+  }
+}
+
+void setupLandingCloudSources()
+
+let oneDriveRegistered = false
+let googleDriveRegistered = false
 let viewerRuntimeReady = false
 
 const viewerPrepared = ref(false)
 
 const settingsDefaults: Partial<AcApSettings> = {}
+const navigationQuality = (
+  import.meta.env.VITE_NAVIGATION_QUALITY as string | undefined
+)
+  ?.trim()
+  .toLowerCase()
+if (
+  navigationQuality === 'performance' ||
+  navigationQuality === 'balanced' ||
+  navigationQuality === 'quality'
+) {
+  settingsDefaults.navigationQuality = navigationQuality
+} else if (navigationQuality) {
+  throw new Error(
+    'VITE_NAVIGATION_QUALITY must be performance, balanced, or quality.'
+  )
+}
+const mouseBindingsEnv = (
+  import.meta.env.VITE_MOUSE_BINDINGS as string | undefined
+)?.trim()
+if (mouseBindingsEnv) {
+  try {
+    settingsDefaults.mouseBindings = acapResolveMouseBindings(
+      JSON.parse(mouseBindingsEnv)
+    )
+  } catch (error) {
+    if (
+      error instanceof SyntaxError ||
+      error instanceof AcApMouseBindingError
+    ) {
+      throw new Error(`Invalid VITE_MOUSE_BINDINGS: ${error.message}`)
+    }
+    throw error
+  }
+}
 
 // Configure before FileUpload reads preferences for the opening screen.
 AcApSettingManager.configure({
@@ -91,6 +175,36 @@ const ensureViewerRuntime = async () => {
   registerLibreDwgConverter(`./assets/${LIBREDWG_PARSER_WORKER_FILE}`)
   viewerRuntimeReady = true
   viewerPrepared.value = true
+}
+
+const registerOneDriveIfConfigured = async (
+  pluginManager: import('@mlightcad/cad-simple-viewer').AcApPluginManager
+) => {
+  if (oneDriveRegistered || !oneDriveEnv) return
+  try {
+    const registered = await registerOneDriveFromEnv(pluginManager)
+    oneDriveRegistered = registered
+    if (registered) {
+      log.info('[example] OneDrive data source registered')
+    }
+  } catch (error) {
+    log.warn('OneDrive plugin not available:', error)
+  }
+}
+
+const registerGoogleDriveIfConfigured = async (
+  pluginManager: import('@mlightcad/cad-simple-viewer').AcApPluginManager
+) => {
+  if (googleDriveRegistered || !googleDriveEnv) return
+  try {
+    const registered = await registerGoogleDriveFromEnv(pluginManager)
+    googleDriveRegistered = registered
+    if (registered) {
+      log.info('[example] Google Drive data source registered')
+    }
+  } catch (error) {
+    log.warn('Google Drive plugin not available:', error)
+  }
 }
 
 const initialize = async () => {
@@ -125,7 +239,7 @@ const showViewer = computed(
 
 const selectedMode = ref<AcEdOpenMode>(AcEdOpenMode.Write)
 const useMainThreadDraw = ref(true)
-const drawNoPlotLayers = ref(false)
+const drawNoPlotLayers = ref(true)
 const progressiveRendering = ref(false)
 const openViewMode = ref<AcApOpenViewMode | undefined>(undefined)
 const circleSides = ref(ACDB_DRAW_CIRCLE_SIDES_DRAFT)
@@ -154,10 +268,16 @@ const createNewDrawing = async () => {
 const onViewerCreate = async () => {
   await initialize()
   const { AcApDocManager } = await import('@mlightcad/cad-simple-viewer')
+  // Reuse landing MSAL / GIS clients — a second client for the same app id
+  // splits the cache and can block interactive login.
   acuiAttachDataSources(
     landingDataSources,
     AcApDocManager.instance.dataSourceManager
   )
+  if (landingDataSources.get('onedrive')) oneDriveRegistered = true
+  if (landingDataSources.get('googledrive')) googleDriveRegistered = true
+  await registerOneDriveIfConfigured(AcApDocManager.instance.pluginManager)
+  await registerGoogleDriveIfConfigured(AcApDocManager.instance.pluginManager)
   if (store.isNewDrawing) {
     await nextTick()
     await createNewDrawing()
@@ -174,6 +294,10 @@ const applyOpenOptions = (options: LandingOpenOptions) => {
   paperSpaceBackground.value = options.paperSpaceBackground
   disableExport.value = options.disableExport
   viewerTheme.value = options.theme
+  AcApSettingManager.instance.apply({
+    displayPaperBackground: options.displayPaperBackground,
+    paperExteriorBackground: options.paperExteriorBackground
+  } as Partial<AcApSettings>)
 }
 
 const openViewer = async (apply: () => void) => {
