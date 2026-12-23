@@ -11,6 +11,10 @@ tsconfig.tsbuildinfo
 # dependencies
 node_modules
 
+# local env (see .env.example)
+.env.local
+.env.*.local
+
 # Vue
 components.d.ts
 auto-imports.d.ts
